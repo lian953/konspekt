@@ -305,7 +305,7 @@ function buildGrid() {
   GROUPS.forEach((g, gi) => {
     const det = document.createElement('details');
     det.className = 'group';
-    det.open = gi < 2 || gi === 5 ? true : gi < 4;
+    det.open = gi < 2 || gi >= 4;   // английские свёрнуты, цифры и символы раскрыты
     const sum = document.createElement('summary');
     const name = document.createElement('b');
     name.textContent = g.title;
