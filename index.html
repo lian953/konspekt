@@ -110,8 +110,11 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
 .dialog h3{margin:0 0 10px;font-size:18px}
 .pad{position:relative;width:100%;aspect-ratio:1;background:#fff;border:2px solid var(--violet);border-radius:12px;overflow:hidden}
 .pad canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.pad #ghost{pointer-events:none;cursor:default}
+.ghost-opt{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:0 0 12px}
+.ghost-opt input{accent-color:var(--crimson);width:16px;height:16px}
 .g{position:absolute;left:0;right:0;height:0;border-top:1px dashed #cfc5d9;pointer-events:none}
-.g.cap{top:25%}.g.x{top:45%}.g.desc{top:90%}
+.g.cap{top:28%}.g.x{top:40%}.g.desc{top:90%}
 .g.base{top:72%;border-top:2px solid rgba(226,9,66,.55)}
 .hint{font-size:12.5px;color:var(--muted);margin:10px 0}
 .brush{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-bottom:12px}
@@ -203,9 +206,11 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
     <h3 id="mTitle">Буква</h3>
     <div class="pad">
       <div class="g cap"></div><div class="g x"></div><div class="g base"></div><div class="g desc"></div>
+      <canvas id="ghost" width="400" height="400" aria-hidden="true"></canvas>
       <canvas id="draw" width="400" height="400"></canvas>
     </div>
     <p class="hint">Красная линия — строка, на которой «стоят» буквы. Заглавные тянутся до верхней линии, строчные — до средней, хвостики (у, р, ф, д) уходят ниже красной.</p>
+    <label class="ghost-opt"><input type="checkbox" id="ghostOn" checked> Показывать бледный образец символа</label>
     <div class="brush"><span>Толщина</span><input type="range" id="brush" min="6" max="30" value="14"></div>
     <div class="dlg-actions">
       <button class="btn primary" id="saveBtn" type="button">Сохранить</button>
@@ -378,11 +383,34 @@ function setupBrush() {
 }
 function clearCanvas() { dctx.clearRect(0, 0, D, D); dirty = false; }
 
+/* Бледный образец символа: стоит на базовой линии (72%), заглавные и цифры
+   доходят до верхней линии, строчные — до средней, хвосты уходят вниз */
+const gc = $('#ghost');
+const gctx = gc.getContext('2d');
+let ghostOn = true;
+try { ghostOn = localStorage.getItem('handfont_ghost') !== '0'; } catch (e) {}
+$('#ghostOn').checked = ghostOn;
+function drawGhost(ch) {
+  gctx.clearRect(0, 0, D, D);
+  if (!ghostOn || !ch) return;
+  gctx.font = '400 ' + Math.round(D * 0.62) + 'px Arial, "Helvetica Neue", Helvetica, sans-serif';
+  gctx.textAlign = 'center';
+  gctx.textBaseline = 'alphabetic';
+  gctx.fillStyle = 'rgba(139,114,156,.24)';
+  gctx.fillText(ch, D / 2, D * BASE);
+}
+$('#ghostOn').addEventListener('change', e => {
+  ghostOn = e.target.checked;
+  try { localStorage.setItem('handfont_ghost', ghostOn ? '1' : '0'); } catch (err) {}
+  drawGhost(curCh);
+});
+
 function openModal(ch) {
   curCh = ch;
   $('#mTitle').textContent = 'Буква «' + ch + '»';
   clearCanvas();
   setupBrush();
+  drawGhost(ch);
   $('#delBtn').style.display = letters[ch] ? '' : 'none';
   if (letters[ch]) {
     getImg(ch).then(im => {
