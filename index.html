@@ -82,6 +82,11 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
 .controls input[type=range]{accent-color:var(--crimson);width:100%}
 .controls .chk{flex-direction:row;align-items:center;gap:8px;align-self:end;padding-bottom:6px}
 .controls .chk input{accent-color:var(--crimson);width:18px;height:18px}
+.colorrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.controls input[type=color]{width:56px;height:40px;padding:2px;border:2px solid var(--line);border-radius:10px;background:#fff;cursor:pointer}
+.presets{display:flex;gap:7px;flex-wrap:wrap}
+.presets button{width:24px;height:24px;padding:0;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px var(--line);cursor:pointer}
+.presets button:hover,.presets button.on{box-shadow:0 0 0 2px var(--violet)}
 .info{font-size:13px;color:var(--muted);margin:0 0 12px}
 #pages{display:flex;flex-direction:column;align-items:center;gap:18px;background:var(--leaf);padding:16px;border-radius:12px;overflow:hidden}
 .page-wrap{position:relative;flex:none}
@@ -187,6 +192,12 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
       </label>
       <label>Помарки: <span id="mkVal">2</span>
         <input type="range" id="marks" min="0" max="10" value="2">
+      </label>
+      <label>Цвет текста
+        <span class="colorrow">
+          <input type="color" id="color" value="#241a36" aria-label="Выбрать любой цвет текста">
+          <span class="presets" id="presets"></span>
+        </span>
       </label>
       <label class="chk"><input type="checkbox" id="jitter" checked> Живой почерк (лёгкие отклонения)</label>
     </div>
@@ -515,7 +526,7 @@ $('#delBtn').addEventListener('click', () => {
 /* ---------- Настройки и текст ---------- */
 const ui = {
   bg: $('#bg'), size: $('#size'), spacing: $('#spacing'), jitter: $('#jitter'),
-  uneven: $('#uneven'), marks: $('#marks'), text: $('#text')
+  uneven: $('#uneven'), marks: $('#marks'), color: $('#color'), text: $('#text')
 };
 (function restoreSettings() {
   const s = loadJSON(LS_SETTINGS, {});
@@ -525,6 +536,7 @@ const ui = {
   if (typeof s.jitter === 'boolean') ui.jitter.checked = s.jitter;
   if (typeof s.uneven === 'number') ui.uneven.value = s.uneven;
   if (typeof s.marks === 'number') ui.marks.value = s.marks;
+  if (typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color)) ui.color.value = s.color;
   try { ui.text.value = localStorage.getItem(LS_TEXT) || ''; } catch (e) {}
   $('#sizeVal').textContent = ui.size.value;
   $('#spVal').textContent = ui.spacing.value;
@@ -535,7 +547,7 @@ function saveSettings() {
   try {
     localStorage.setItem(LS_SETTINGS, JSON.stringify({
       bg: ui.bg.value, size: +ui.size.value, spacing: +ui.spacing.value, jitter: ui.jitter.checked,
-      uneven: +ui.uneven.value, marks: +ui.marks.value
+      uneven: +ui.uneven.value, marks: +ui.marks.value, color: ui.color.value
     }));
   } catch (e) {}
 }
@@ -621,6 +633,7 @@ async function render() {
   const useJitter = ui.jitter.checked;
   const uneven = +ui.uneven.value;
   const marks = +ui.marks.value;
+  const color = ui.color.value;
 
   const uniq = new Set([...text].filter(c => c !== ' ' && c !== '\n'));
   const imgs = new Map();
@@ -713,7 +726,7 @@ async function render() {
         ctx.rotate(line.slope + (useJitter ? rot : 0));
         if (useJitter) ctx.scale(sc, sc);
         if (it.img) {
-          ctx.drawImage(it.img, -it.gw / 2, -BASE * S, it.gw, S);
+          ctx.drawImage(tinted(it.c, it.img, color), -it.gw / 2, -BASE * S, it.gw, S);
         } else {
           ctx.fillStyle = '#9a9a9a';
           ctx.textAlign = 'center';
@@ -723,7 +736,7 @@ async function render() {
       });
     });
 
-    if (marks > 0) drawMarks(ctx, pageLines, S, marks, mulberry32(99 + pi));
+    if (marks > 0) drawMarks(ctx, pageLines, S, marks, mulberry32(99 + pi), color);
 
     page.append(cv);
     wrap.append(page);
@@ -740,11 +753,33 @@ async function render() {
 }
 
 /* Помарки: зачёркнутые слова, кляксы, размазанные пятна */
-function drawMarks(ctx, lines, S, amount, rng) {
+/* Перекраска нарисованной буквы: alpha сохраняется, цвет заменяется */
+const tintCache = new Map();
+function tinted(ch, img, color) {
+  const key = ch + '|' + color;
+  const e = tintCache.get(key);
+  if (e && e.img === img) return e.c;
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0);
+  x.globalCompositeOperation = 'source-in';
+  x.fillStyle = color;
+  x.fillRect(0, 0, c.width, c.height);
+  tintCache.set(key, { img, c });
+  return c;
+}
+function hexRgb(h) {
+  const n = parseInt(h.slice(1), 16);
+  return (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255);
+}
+
+function drawMarks(ctx, lines, S, amount, rng, color) {
   const k = S / 62;
+  const rgb = hexRgb(color);
   ctx.save();
-  ctx.strokeStyle = INK;
-  ctx.fillStyle = INK;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   lines.forEach((line, li) => {
@@ -801,8 +836,8 @@ function drawMarks(ctx, lines, S, amount, rng) {
       ctx.translate(x, y);
       ctx.scale(1, ry / rx);
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-      g.addColorStop(0, 'rgba(36,26,54,.16)');
-      g.addColorStop(1, 'rgba(36,26,54,0)');
+      g.addColorStop(0, 'rgba(' + rgb + ',.16)');
+      g.addColorStop(1, 'rgba(' + rgb + ',0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(0, 0, rx, 0, Math.PI * 2);
@@ -833,6 +868,25 @@ ui.spacing.addEventListener('input', () => { $('#spVal').textContent = ui.spacin
 ui.jitter.addEventListener('change', () => { saveSettings(); render(); });
 ui.uneven.addEventListener('input', () => { $('#unVal').textContent = ui.uneven.value; saveSettings(); scheduleRender(); });
 ui.marks.addEventListener('input', () => { $('#mkVal').textContent = ui.marks.value; saveSettings(); scheduleRender(); });
+
+/* Цвет текста: свободный выбор + быстрые варианты */
+const PRESETS = [
+  ['#241a36', 'Чернила'], ['#111111', 'Чёрная ручка'], ['#1f3fa8', 'Синяя ручка'],
+  ['#E20942', 'Красная'], ['#8B729C', 'Фиолетовая'], ['#2f6b3a', 'Зелёная']
+];
+function markPreset() {
+  document.querySelectorAll('#presets button').forEach(b =>
+    b.classList.toggle('on', b.dataset.c.toLowerCase() === ui.color.value.toLowerCase()));
+}
+PRESETS.forEach(([c, name]) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.dataset.c = c; b.title = name; b.setAttribute('aria-label', name);
+  b.style.background = c;
+  b.addEventListener('click', () => { ui.color.value = c; markPreset(); saveSettings(); render(); });
+  $('#presets').append(b);
+});
+ui.color.addEventListener('input', () => { markPreset(); saveSettings(); scheduleRender(); });
+markPreset();
 
 /* ---------- Экспорт PDF ---------- */
 $('#pdfBtn').addEventListener('click', async () => {
