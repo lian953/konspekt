@@ -777,17 +777,23 @@ async function render() {
   };
 
   const mkGlyph = c => ({ c, gw: glyphW(c), img: imgs.get(c) || null });
-  const hyW = hyphenOn ? glyphW('-') + sp : 0;
+  const hyG = hyphenOn ? mkGlyph('-') : null;
+
+  // помещаются ли первые n букв (и extra после них) в avail — ровно так, как их потом ставит placeGlyphs
+  const fits = (list, n, extra, avail) => {
+    let x = 0;
+    for (let i = 0; i < n; i++) {
+      if (x + list[i].gw > avail) return false;
+      x += list[i].gw + sp;
+    }
+    return !extra || x + extra.gw <= avail;
+  };
 
   // самая правая допустимая точка переноса, которая помещается в avail
   const findBreak = (g, avail) => {
-    const cands = breakPoints(g.map(x => x.c));
-    if (!cands.length) return null;
-    const pre = [0];
-    g.forEach(x => pre.push(pre[pre.length - 1] + x.gw + sp));
     let best = null;
-    cands.forEach(c => {
-      if (pre[c.k] + (c.add ? hyW : 0) <= avail && (!best || c.k > best.k)) best = c;
+    breakPoints(g.map(x => x.c)).forEach(c => {
+      if ((!best || c.k > best.k) && fits(g, c.k, c.add ? hyG : null, avail)) best = c;
     });
     return best;
   };
@@ -809,14 +815,13 @@ async function render() {
       });
       if (cur.items.length > wStart) cur.words.push({ a: wStart, b: cur.items.length - 1 });
     };
-    const widthOf = list => list.reduce((a, g) => a + g.gw + sp, 0);
     const putWord = list => {
       let g = list;
       for (;;) {
-        if (cur.x + widthOf(g) <= cur.right) { placeGlyphs(g); return; }
+        if (fits(g, g.length, null, cur.right - cur.x)) { placeGlyphs(g); return; }
         const br = hyphenOn ? findBreak(g, cur.right - cur.x) : null;
         if (br) {                                   // часть слова + дефис на этой строке, остаток — на следующей
-          placeGlyphs(g.slice(0, br.k).concat(br.add ? [mkGlyph('-')] : []));
+          placeGlyphs(g.slice(0, br.k).concat(br.add ? [hyG] : []));
           flush();
           g = g.slice(br.k);
           continue;
