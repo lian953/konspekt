@@ -122,6 +122,12 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
 .dialog h3{margin:0 0 10px;font-size:18px}
 .pad{position:relative;width:100%;aspect-ratio:1;background:#fff;border:2px solid var(--violet);border-radius:12px;overflow:hidden}
 .pad canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.vtabs{display:flex;gap:6px;margin:0 0 10px}
+.vtab{flex:1;font:inherit;font-weight:600;border:2px solid var(--line);background:#fff;color:var(--muted);border-radius:10px;padding:7px 8px;cursor:pointer}
+.vtab.on{border-color:var(--violet);background:var(--violet);color:#fff}
+.vtab.has::after{content:" ✓"}
+.cell.two{gap:2px}
+.cell.two img{max-width:48%}
 .pad #ghost{pointer-events:none;cursor:default}
 .ghost-opt{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:0 0 12px}
 .ghost-opt input{accent-color:var(--crimson);width:16px;height:16px}
@@ -200,6 +206,13 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
       <label>Помарки: <span id="mkVal">2</span>
         <input type="range" id="marks" min="0" max="10" value="2">
       </label>
+      <label>Варианты букв
+        <select id="variants">
+          <option value="alt">Чередовать по очереди</option>
+          <option value="rand">Случайно</option>
+          <option value="first">Только первый вариант</option>
+        </select>
+      </label>
       <label>Цвет текста
         <span class="colorrow">
           <input type="color" id="color" value="#241a36" aria-label="Выбрать любой цвет текста">
@@ -237,16 +250,21 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
 <div class="modal" id="modal" aria-hidden="true">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="mTitle">
     <h3 id="mTitle">Буква</h3>
+    <div class="vtabs" role="tablist">
+      <button type="button" class="vtab on" data-v="1" role="tab">Вариант 1</button>
+      <button type="button" class="vtab" data-v="2" role="tab">Вариант 2</button>
+    </div>
     <div class="pad">
       <div class="g cap"></div><div class="g x"></div><div class="g base"></div><div class="g desc"></div>
       <canvas id="ghost" width="400" height="400" aria-hidden="true"></canvas>
       <canvas id="draw" width="400" height="400"></canvas>
     </div>
-    <p class="hint">Красная линия — строка, на которой «стоят» буквы. Заглавные тянутся до верхней линии, строчные — до средней, хвостики (у, р, ф, д) уходят ниже красной.</p>
+    <p class="hint">Красная линия — строка, на которой «стоят» буквы. Заглавные тянутся до верхней линии, строчные — до средней, хвостики (у, р, ф, д) уходят ниже красной. Вариант 2 — необязательная вторая версия той же буквы: в конспекте они будут чередоваться, как в живом письме.</p>
     <label class="ghost-opt"><input type="checkbox" id="ghostOn" checked> Показывать бледный образец символа</label>
     <div class="brush"><span>Толщина</span><input type="range" id="brush" min="6" max="30" value="14"></div>
     <div class="dlg-actions">
       <button class="btn primary" id="saveBtn" type="button">Сохранить</button>
+      <button class="btn leaf" id="saveNextBtn" type="button">Сохранить и нарисовать вариант 2</button>
       <button class="btn ghost" id="clearBtn" type="button">Очистить</button>
       <span class="spacer"></span>
       <button class="btn danger" id="delBtn" type="button">Удалить букву</button>
@@ -320,6 +338,9 @@ function persistLetters() {
   catch (e) { toast('Не удалось сохранить: память браузера заполнена'); return false; }
 }
 
+/* Ключ варианта буквы: первый — сама буква (как раньше), второй — «2|буква» */
+const vk = (ch, v) => v === 2 ? '2|' + ch : ch;
+
 /* кэш картинок */
 const imgCache = new Map();
 function getImg(ch) {
@@ -378,17 +399,17 @@ function buildGrid() {
 function updateCell(ch) {
   const b = cells.get(ch);
   if (!b) return;
-  const old = b.querySelector('img');
-  if (old) old.remove();
-  if (letters[ch]) {
+  b.querySelectorAll('img').forEach(i => i.remove());
+  [1, 2].forEach(v => {
+    const src = letters[vk(ch, v)];
+    if (!src) return;
     const im = document.createElement('img');
-    im.src = letters[ch];
-    im.alt = ch;
+    im.src = src;
+    im.alt = ch + (v === 2 ? ' (вариант 2)' : '');
     b.append(im);
-    b.classList.add('done');
-  } else {
-    b.classList.remove('done');
-  }
+  });
+  b.classList.toggle('done', !!(letters[ch] || letters['2|' + ch]));
+  b.classList.toggle('two', !!(letters[ch] && letters['2|' + ch]));
 }
 function refreshProgress() {
   let done = 0;
@@ -397,7 +418,8 @@ function refreshProgress() {
     done += n;
     groupCounters[i].textContent = n + ' / ' + g.chars.length;
   });
-  $('#progText').textContent = done + ' из ' + ALL_CHARS.length;
+  const v2 = ALL_CHARS.filter(c => letters['2|' + c]).length;
+  $('#progText').textContent = done + ' из ' + ALL_CHARS.length + (v2 ? ' · со вторым вариантом: ' + v2 : '');
   $('#progBar').style.width = (done / ALL_CHARS.length * 100) + '%';
 }
 
@@ -438,25 +460,46 @@ $('#ghostOn').addEventListener('change', e => {
   drawGhost(curCh);
 });
 
-function openModal(ch) {
-  curCh = ch;
-  $('#mTitle').textContent = 'Буква «' + ch + '»';
+let curV = 1;   // какой вариант сейчас рисуем: 1 или 2
+function syncTabs() {
+  document.querySelectorAll('.vtab').forEach(t => {
+    const v = +t.dataset.v;
+    t.classList.toggle('on', v === curV);
+    t.classList.toggle('has', !!letters[vk(curCh, v)]);
+  });
+  $('#saveNextBtn').style.display = curV === 1 ? '' : 'none';
+}
+function loadVariant(v) {
+  curV = v;
+  const ch = curCh, key = vk(ch, v);
+  $('#mTitle').textContent = 'Буква «' + ch + '»' + (v === 2 ? ' — вариант 2' : '');
   clearCanvas();
   setupBrush();
   drawGhost(ch);
-  $('#delBtn').style.display = letters[ch] ? '' : 'none';
-  if (letters[ch]) {
-    getImg(ch).then(im => {
-      if (im && curCh === ch && !dirty) {
+  $('#delBtn').style.display = letters[key] ? '' : 'none';
+  syncTabs();
+  if (letters[key]) {
+    getImg(key).then(im => {
+      if (im && curCh === ch && curV === v && !dirty) {
         const w = im.naturalWidth * D / im.naturalHeight;
         dctx.drawImage(im, (D - w) / 2, 0, w, D);
       }
     });
   }
+}
+function openModal(ch) {
+  curCh = ch;
+  loadVariant(1);
   $('#modal').classList.add('open');
   $('#modal').setAttribute('aria-hidden', 'false');
   document.body.style.overflow = 'hidden';
 }
+document.querySelectorAll('.vtab').forEach(t => t.addEventListener('click', () => {
+  const v = +t.dataset.v;
+  if (!curCh || v === curV) return;
+  if (dirty) toast('Несохранённый рисунок сброшен');
+  loadVariant(v);
+}));
 function closeModal() {
   $('#modal').classList.remove('open');
   $('#modal').setAttribute('aria-hidden', 'true');
@@ -507,7 +550,8 @@ $('#modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal') 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && curCh) closeModal(); });
 $('#brush').addEventListener('input', () => { dctx.lineWidth = +$('#brush').value; });
 
-$('#saveBtn').addEventListener('click', () => {
+function saveCurrent() {
+  if (curV === 2 && !letters[curCh]) { toast('Сначала сохраните вариант 1'); return false; }
   const data = dctx.getImageData(0, 0, D, D).data;
   let minX = D, maxX = -1;
   for (let y = 0; y < D; y++) {
@@ -518,30 +562,41 @@ $('#saveBtn').addEventListener('click', () => {
       }
     }
   }
-  if (maxX < 0) { toast('Сначала нарисуйте букву'); return; }
+  if (maxX < 0) { toast('Сначала нарисуйте букву'); return false; }
   const cw = maxX - minX + 1;
   const tmp = document.createElement('canvas');
   tmp.width = cw + PAD * 2; tmp.height = D;
   tmp.getContext('2d').drawImage(dc, minX, 0, cw, D, PAD, 0, cw, D);
-  const prev = letters[curCh];
-  letters[curCh] = tmp.toDataURL('image/png');
+  const key = vk(curCh, curV);
+  const prev = letters[key];
+  letters[key] = tmp.toDataURL('image/png');
   if (!persistLetters()) {
-    if (prev) letters[curCh] = prev; else delete letters[curCh];
-    return;
+    if (prev) letters[key] = prev; else delete letters[key];
+    return false;
   }
-  const ch = curCh;
-  updateCell(ch); refreshProgress(); closeModal();
-  toast('Буква «' + ch + '» сохранена');
+  dirty = false;
+  updateCell(curCh); refreshProgress(); syncTabs();
+  toast('Буква «' + curCh + '» сохранена' + (curV === 2 ? ' (вариант 2)' : ''));
   scheduleRender();
-});
+  return true;
+}
+$('#saveBtn').addEventListener('click', () => { if (saveCurrent()) closeModal(); });
+$('#saveNextBtn').addEventListener('click', () => { if (saveCurrent()) loadVariant(2); });
 $('#delBtn').addEventListener('click', () => {
-  if (!curCh || !letters[curCh]) return;
-  const ch = curCh;
-  delete letters[ch];
-  imgCache.delete(ch);
+  if (!curCh) return;
+  const ch = curCh, key = vk(ch, curV);
+  if (!letters[key]) return;
+  if (curV === 1 && letters['2|' + ch]) {            // второй вариант становится первым
+    letters[ch] = letters['2|' + ch];
+    delete letters['2|' + ch];
+  } else {
+    delete letters[key];
+  }
+  imgCache.delete(ch); imgCache.delete('2|' + ch);
   persistLetters();
+  const v = curV;
   updateCell(ch); refreshProgress(); closeModal();
-  toast('Буква «' + ch + '» удалена');
+  toast(v === 2 ? 'Вариант 2 буквы «' + ch + '» удалён' : 'Буква «' + ch + '» удалена');
   scheduleRender();
 });
 
@@ -549,7 +604,7 @@ $('#delBtn').addEventListener('click', () => {
 const ui = {
   bg: $('#bg'), size: $('#size'), spacing: $('#spacing'), jitter: $('#jitter'),
   uneven: $('#uneven'), marks: $('#marks'), color: $('#color'),
-  hyphen: $('#hyphen'), dense: $('#dense'),
+  hyphen: $('#hyphen'), dense: $('#dense'), variants: $('#variants'),
   mt: $('#mt'), mb: $('#mb'), ml: $('#ml'), mr: $('#mr'), text: $('#text')
 };
 let mTouched = false;   // поля менялись вручную (иначе зависят от фона)
@@ -570,6 +625,7 @@ function applyDefaultMargins() {
   if (typeof s.marks === 'number') ui.marks.value = s.marks;
   if (typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color)) ui.color.value = s.color;
   if (typeof s.hyphen === 'boolean') ui.hyphen.checked = s.hyphen;
+  if (['alt', 'rand', 'first'].includes(s.variants)) ui.variants.value = s.variants;
   if (typeof s.dense === 'boolean') ui.dense.checked = s.dense;
   if (s.margins && typeof s.margins === 'object') {
     MK.forEach(k => { const v = s.margins[k]; if (typeof v === 'number' && v >= 0 && v <= 60) ui[k].value = v; });
@@ -587,7 +643,7 @@ function saveSettings() {
     localStorage.setItem(LS_SETTINGS, JSON.stringify({
       bg: ui.bg.value, size: +ui.size.value, spacing: +ui.spacing.value, jitter: ui.jitter.checked,
       uneven: +ui.uneven.value, marks: +ui.marks.value, color: ui.color.value,
-      hyphen: ui.hyphen.checked, dense: ui.dense.checked,
+      hyphen: ui.hyphen.checked, dense: ui.dense.checked, variants: ui.variants.value,
       margins: mTouched ? { mt: +ui.mt.value, mb: +ui.mb.value, ml: +ui.ml.value, mr: +ui.mr.value } : null
     }));
   } catch (e) {}
@@ -747,14 +803,26 @@ async function render() {
   const uniq = new Set([...text].filter(c => c !== ' ' && c !== '\n'));
   if (hyphenOn) uniq.add('-');
   const imgs = new Map();
-  await Promise.all([...uniq].map(async c => imgs.set(c, await getImg(c))));
+  await Promise.all([...uniq].map(async c => {
+    imgs.set(c, await getImg(c));
+    imgs.set('2|' + c, await getImg('2|' + c));
+  }));
   if (token !== renderToken) return;
 
   mctx.font = (S * 0.6) + 'px Arial, sans-serif';
-  const glyphW = c => {
-    const im = imgs.get(c);
-    if (im) return im.naturalWidth / im.naturalHeight * S;
-    return mctx.measureText(c).width + 1;
+  const variantMode = ui.variants.value;
+  const varCount = new Map();
+  const vrnd = mulberry32(5);
+  // выбор варианта буквы: по очереди (1,2,1,2…), случайно или всегда первый
+  const pick = c => {
+    const a = imgs.get(c), b2 = imgs.get('2|' + c);
+    if (!a && !b2) return null;
+    if (!b2 || variantMode === 'first') return a ? { img: a, key: c } : { img: b2, key: '2|' + c };
+    if (!a) return { img: b2, key: '2|' + c };
+    let n;
+    if (variantMode === 'rand') n = vrnd() < 0.5 ? 0 : 1;
+    else { n = (varCount.get(c) || 0) % 2; varCount.set(c, (varCount.get(c) || 0) + 1); }
+    return n === 0 ? { img: a, key: c } : { img: b2, key: '2|' + c };
   };
   const spaceW = S * 0.32 + sp;
 
@@ -776,8 +844,14 @@ async function render() {
     };
   };
 
-  const mkGlyph = c => ({ c, gw: glyphW(c), img: imgs.get(c) || null });
-  const hyG = hyphenOn ? mkGlyph('-') : null;
+  const mkGlyph = c => {
+    const v = pick(c);
+    return v
+      ? { c, gw: v.img.naturalWidth / v.img.naturalHeight * S, img: v.img, tk: v.key }
+      : { c, gw: mctx.measureText(c).width + 1, img: null, tk: c };
+  };
+  const hyG = hyphenOn ? mkGlyph('-') : null;   // дефис переноса всегда один и тот же (первый вариант)
+  varCount.delete('-');
 
   // помещаются ли первые n букв (и extra после них) в avail — ровно так, как их потом ставит placeGlyphs
   const fits = (list, n, extra, avail) => {
@@ -876,7 +950,7 @@ async function render() {
         ctx.rotate(line.slope + (useJitter ? rot : 0));
         if (useJitter) ctx.scale(sc, sc);
         if (it.img) {
-          ctx.drawImage(tinted(it.c, it.img, color), -it.gw / 2, -BASE * S, it.gw, S);
+          ctx.drawImage(tinted(it.tk, it.img, color), -it.gw / 2, -BASE * S, it.gw, S);
         } else {
           ctx.fillStyle = '#9a9a9a';
           ctx.textAlign = 'center';
@@ -1018,7 +1092,7 @@ function syncOptions() {
   $('#denseLbl').classList.toggle('off', !grid);
 }
 ui.bg.addEventListener('change', () => { syncOptions(); if (!mTouched) applyDefaultMargins(); saveSettings(); render(); });
-['hyphen', 'dense'].forEach(k => ui[k].addEventListener('change', () => { saveSettings(); render(); }));
+['hyphen', 'dense', 'variants'].forEach(k => ui[k].addEventListener('change', () => { saveSettings(); render(); }));
 MK.forEach(k => ui[k].addEventListener('input', () => { mTouched = true; updateMarginLabels(); saveSettings(); scheduleRender(); }));
 $('#mNone').addEventListener('click', () => {
   ui.mt.value = 0; ui.mb.value = 1; ui.ml.value = 1; ui.mr.value = 1;
