@@ -203,6 +203,9 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
       <label>Неровность письма: <span id="unVal">3</span>
         <input type="range" id="uneven" min="0" max="10" value="3">
       </label>
+      <label>Толщина букв: <span id="wtVal">0</span>
+        <input type="range" id="weight" min="-8" max="16" value="0">
+      </label>
       <label>Помарки: <span id="mkVal">2</span>
         <input type="range" id="marks" min="0" max="10" value="2">
       </label>
@@ -601,9 +604,10 @@ $('#delBtn').addEventListener('click', () => {
 });
 
 /* ---------- Настройки и текст ---------- */
+const fmtW = v => (+v > 0 ? '+' : '') + v;
 const ui = {
   bg: $('#bg'), size: $('#size'), spacing: $('#spacing'), jitter: $('#jitter'),
-  uneven: $('#uneven'), marks: $('#marks'), color: $('#color'),
+  uneven: $('#uneven'), marks: $('#marks'), weight: $('#weight'), color: $('#color'),
   hyphen: $('#hyphen'), dense: $('#dense'), variants: $('#variants'),
   mt: $('#mt'), mb: $('#mb'), ml: $('#ml'), mr: $('#mr'), text: $('#text')
 };
@@ -623,6 +627,7 @@ function applyDefaultMargins() {
   if (typeof s.jitter === 'boolean') ui.jitter.checked = s.jitter;
   if (typeof s.uneven === 'number') ui.uneven.value = s.uneven;
   if (typeof s.marks === 'number') ui.marks.value = s.marks;
+  if (typeof s.weight === 'number' && s.weight >= -8 && s.weight <= 16) ui.weight.value = s.weight;
   if (typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color)) ui.color.value = s.color;
   if (typeof s.hyphen === 'boolean') ui.hyphen.checked = s.hyphen;
   if (['alt', 'rand', 'first'].includes(s.variants)) ui.variants.value = s.variants;
@@ -637,12 +642,13 @@ function applyDefaultMargins() {
   $('#spVal').textContent = ui.spacing.value;
   $('#unVal').textContent = ui.uneven.value;
   $('#mkVal').textContent = ui.marks.value;
+  $('#wtVal').textContent = fmtW(ui.weight.value);
 })();
 function saveSettings() {
   try {
     localStorage.setItem(LS_SETTINGS, JSON.stringify({
       bg: ui.bg.value, size: +ui.size.value, spacing: +ui.spacing.value, jitter: ui.jitter.checked,
-      uneven: +ui.uneven.value, marks: +ui.marks.value, color: ui.color.value,
+      uneven: +ui.uneven.value, marks: +ui.marks.value, weight: +ui.weight.value, color: ui.color.value,
       hyphen: ui.hyphen.checked, dense: ui.dense.checked, variants: ui.variants.value,
       margins: mTouched ? { mt: +ui.mt.value, mb: +ui.mb.value, ml: +ui.ml.value, mr: +ui.mr.value } : null
     }));
@@ -799,6 +805,7 @@ async function render() {
   const uneven = +ui.uneven.value;
   const marks = +ui.marks.value;
   const color = ui.color.value;
+  const weight = +ui.weight.value;
 
   const uniq = new Set([...text].filter(c => c !== ' ' && c !== '\n'));
   if (hyphenOn) uniq.add('-');
@@ -950,7 +957,7 @@ async function render() {
         ctx.rotate(line.slope + (useJitter ? rot : 0));
         if (useJitter) ctx.scale(sc, sc);
         if (it.img) {
-          ctx.drawImage(tinted(it.tk, it.img, color), -it.gw / 2, -BASE * S, it.gw, S);
+          ctx.drawImage(tinted(it.tk, it.img, color, weight), -it.gw / 2, -BASE * S, it.gw, S);
         } else {
           ctx.fillStyle = '#9a9a9a';
           ctx.textAlign = 'center';
@@ -979,14 +986,41 @@ async function render() {
 /* Помарки: зачёркнутые слова, кляксы, размазанные пятна */
 /* Перекраска нарисованной буквы: alpha сохраняется, цвет заменяется */
 const tintCache = new Map();
-function tinted(ch, img, color) {
-  const key = ch + '|' + color;
-  const e = tintCache.get(key);
-  if (e && e.img === img) return e.c;
+
+/* Изменение толщины штриха уже нарисованной буквы (t — на сколько пикселей меняется ширина линии
+   в холсте 400 px; > 0 толще, < 0 тоньше). Утолщение — объединение копий со сдвигом по кругу,
+   утончение — пересечение таких копий. Размер картинки не меняется, поэтому раскладка строк тоже. */
+function reweight(img, t) {
+  const w = img.naturalWidth, h = img.naturalHeight;
   const c = document.createElement('canvas');
-  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  c.width = w; c.height = h;
   const x = c.getContext('2d');
   x.drawImage(img, 0, 0);
+  if (!t) return c;
+  const r = Math.abs(t) / 2;
+  const offs = [];
+  [r, r * 0.5].forEach((rad, ring) => {
+    const n = Math.min(48, Math.max(8, Math.ceil(2 * Math.PI * rad / 1.5)));
+    for (let i = 0; i < n; i++) {
+      const ang = (i + ring * 0.5) / n * Math.PI * 2;
+      offs.push([Math.cos(ang) * rad, Math.sin(ang) * rad]);
+    }
+  });
+  if (t > 0) {
+    offs.forEach(([dx, dy]) => x.drawImage(img, dx, dy));
+  } else {
+    x.globalCompositeOperation = 'destination-in';
+    offs.forEach(([dx, dy]) => x.drawImage(img, dx, dy));
+  }
+  return c;
+}
+
+function tinted(ch, img, color, weight) {
+  const key = ch + '|' + color + '|' + weight;
+  const e = tintCache.get(key);
+  if (e && e.img === img) return e.c;
+  const c = reweight(img, weight);
+  const x = c.getContext('2d');
   x.globalCompositeOperation = 'source-in';
   x.fillStyle = color;
   x.fillRect(0, 0, c.width, c.height);
@@ -1104,6 +1138,7 @@ ui.size.addEventListener('input', () => { $('#sizeVal').textContent = ui.size.va
 ui.spacing.addEventListener('input', () => { $('#spVal').textContent = ui.spacing.value; saveSettings(); scheduleRender(); });
 ui.jitter.addEventListener('change', () => { saveSettings(); render(); });
 ui.uneven.addEventListener('input', () => { $('#unVal').textContent = ui.uneven.value; saveSettings(); scheduleRender(); });
+ui.weight.addEventListener('input', () => { $('#wtVal').textContent = fmtW(ui.weight.value); saveSettings(); scheduleRender(); });
 ui.marks.addEventListener('input', () => { $('#mkVal').textContent = ui.marks.value; saveSettings(); scheduleRender(); });
 
 /* Цвет текста: свободный выбор + быстрые варианты */
