@@ -83,6 +83,11 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
 .controls .chk{flex-direction:row;align-items:center;gap:8px;align-self:end;padding-bottom:6px}
 .controls .chk input{accent-color:var(--crimson);width:18px;height:18px}
 .controls .chk.off{opacity:.45}
+.margins{grid-column:1/-1;border:2px solid var(--line);border-radius:12px;padding:8px 14px 12px;margin:0;min-width:0}
+.margins legend{font-size:13px;font-weight:700;color:var(--muted);padding:0 6px}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 18px}
+.margins .row{margin-top:10px}
+.margins .btn{padding:7px 12px;font-size:14px}
 .page.nm.bg-ruled{background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 37px,#c9bcd6 37px,#c9bcd6 38px)}
 .colorrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .controls input[type=color]{width:56px;height:40px;padding:2px;border:2px solid var(--line);border-radius:10px;background:#fff;cursor:pointer}
@@ -107,7 +112,7 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
 .bg-ruled{
   background-color:#fff;
   background-image:
-    linear-gradient(to right,transparent 0,transparent 79px,rgba(226,9,66,.55) 79px,rgba(226,9,66,.55) 81px,transparent 81px),
+    linear-gradient(to right,transparent calc(var(--ml,80px) - 1px),rgba(226,9,66,.55) calc(var(--ml,80px) - 1px),rgba(226,9,66,.55) calc(var(--ml,80px) + 1px),transparent calc(var(--ml,80px) + 1px)),
     repeating-linear-gradient(to bottom,transparent 0,transparent 37px,#c9bcd6 37px,#c9bcd6 38px);
 }
 /* modal */
@@ -204,7 +209,19 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
       <label class="chk"><input type="checkbox" id="jitter" checked> Живой почерк (лёгкие отклонения)</label>
       <label class="chk"><input type="checkbox" id="hyphen" checked> Переносы слов</label>
       <label class="chk" id="denseLbl" title="Доступно для фона «Клетка». Буквы и шаг строки уменьшаются вдвое — одна строка на клетку."><input type="checkbox" id="dense"> В каждой клетке, без пропуска строки</label>
-      <label class="chk"><input type="checkbox" id="nomargin"> Без полей (текст до краёв листа)</label>
+      <fieldset class="margins">
+        <legend>Поля страницы, мм</legend>
+        <div class="mgrid">
+          <label>Сверху: <span id="mtVal">20</span><input type="range" id="mt" min="0" max="60" value="20"></label>
+          <label>Снизу: <span id="mbVal">15</span><input type="range" id="mb" min="0" max="60" value="15"></label>
+          <label>Слева: <span id="mlVal">15</span><input type="range" id="ml" min="0" max="60" value="15"></label>
+          <label>Справа: <span id="mrVal">10</span><input type="range" id="mr" min="0" max="60" value="10"></label>
+        </div>
+        <div class="row">
+          <button class="btn ghost" id="mNone" type="button">Без полей</button>
+          <button class="btn ghost" id="mDef" type="button">Стандартные</button>
+        </div>
+      </fieldset>
     </div>
     <p class="info" id="renderInfo"></p>
     <div id="pages"></div>
@@ -532,8 +549,17 @@ $('#delBtn').addEventListener('click', () => {
 const ui = {
   bg: $('#bg'), size: $('#size'), spacing: $('#spacing'), jitter: $('#jitter'),
   uneven: $('#uneven'), marks: $('#marks'), color: $('#color'),
-  hyphen: $('#hyphen'), dense: $('#dense'), nomargin: $('#nomargin'), text: $('#text')
+  hyphen: $('#hyphen'), dense: $('#dense'),
+  mt: $('#mt'), mb: $('#mb'), ml: $('#ml'), mr: $('#mr'), text: $('#text')
 };
+let mTouched = false;   // поля менялись вручную (иначе зависят от фона)
+const MK = ['mt', 'mb', 'ml', 'mr'];
+function updateMarginLabels() { MK.forEach(k => { $('#' + k + 'Val').textContent = ui[k].value; }); }
+function applyDefaultMargins() {
+  ui.mt.value = 20; ui.mb.value = 15; ui.mr.value = 10;
+  ui.ml.value = ui.bg.value === 'ruled' ? 25 : 15;   // на линейке слева место под красную линию
+  updateMarginLabels();
+}
 (function restoreSettings() {
   const s = loadJSON(LS_SETTINGS, {});
   if (s.bg) ui.bg.value = s.bg;
@@ -545,7 +571,11 @@ const ui = {
   if (typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color)) ui.color.value = s.color;
   if (typeof s.hyphen === 'boolean') ui.hyphen.checked = s.hyphen;
   if (typeof s.dense === 'boolean') ui.dense.checked = s.dense;
-  if (typeof s.nomargin === 'boolean') ui.nomargin.checked = s.nomargin;
+  if (s.margins && typeof s.margins === 'object') {
+    MK.forEach(k => { const v = s.margins[k]; if (typeof v === 'number' && v >= 0 && v <= 60) ui[k].value = v; });
+    mTouched = true;
+  }
+  if (mTouched) updateMarginLabels(); else applyDefaultMargins();
   try { ui.text.value = localStorage.getItem(LS_TEXT) || ''; } catch (e) {}
   $('#sizeVal').textContent = ui.size.value;
   $('#spVal').textContent = ui.spacing.value;
@@ -557,7 +587,8 @@ function saveSettings() {
     localStorage.setItem(LS_SETTINGS, JSON.stringify({
       bg: ui.bg.value, size: +ui.size.value, spacing: +ui.spacing.value, jitter: ui.jitter.checked,
       uneven: +ui.uneven.value, marks: +ui.marks.value, color: ui.color.value,
-      hyphen: ui.hyphen.checked, dense: ui.dense.checked, nomargin: ui.nomargin.checked
+      hyphen: ui.hyphen.checked, dense: ui.dense.checked,
+      margins: mTouched ? { mt: +ui.mt.value, mb: +ui.mb.value, ml: +ui.ml.value, mr: +ui.mr.value } : null
     }));
   } catch (e) {}
 }
@@ -609,7 +640,15 @@ $('#file').addEventListener('change', e => {
 });
 
 /* ---------- Фон страницы (для экспорта на canvas) ---------- */
-function drawBackground(ctx, type, noMargin) {
+/* Поля в пикселях страницы (мм → px), с защитой от слишком узкой рабочей области */
+function marginsPx() {
+  const k = 96 / 25.4;
+  let t = +ui.mt.value * k, b = +ui.mb.value * k, l = Math.max(1, +ui.ml.value * k), r = Math.max(1, +ui.mr.value * k);
+  if (l + r > PW - 120) { const c = (PW - 120) / (l + r); l *= c; r *= c; }
+  if (t + b > PH - 150) { const c = (PH - 150) / (t + b); t *= c; b *= c; }
+  return { t, b, l, r };
+}
+function drawBackground(ctx, type, mlx) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, PW, PH);
   if (type === 'grid') {
@@ -619,9 +658,9 @@ function drawBackground(ctx, type, noMargin) {
   } else if (type === 'ruled') {
     ctx.fillStyle = '#c9bcd6';
     for (let y = 37; y < PH; y += LINE) ctx.fillRect(0, y, PW, 1);
-    if (!noMargin) {
+    if (mlx != null) {
       ctx.fillStyle = 'rgba(226,9,66,.55)';
-      ctx.fillRect(79, 0, 2, PH);
+      ctx.fillRect(mlx - 1, 0, 2, PH);
     }
   }
 }
@@ -690,14 +729,16 @@ async function render() {
   const text = normalize(ui.text.value);
   const bg = ui.bg.value;
   const dense = ui.dense.checked && bg === 'grid';   // одна строка текста = одна клетка
-  const noMargin = ui.nomargin.checked;
   const hyphenOn = ui.hyphen.checked;
   const f = dense ? 0.5 : 1;                          // в плотном режиме буквы и шаг строки вдвое меньше
   const S = +ui.size.value * f;
   const sp = +ui.spacing.value * f;
   const lineH = LINE * f;
-  const top = noMargin ? 0 : TOP;
-  const bottom = noMargin ? 4 : BOTTOM;
+  const g = marginsPx();
+  const snap = bg === 'grid' ? 19 : bg === 'ruled' ? 38 : 1;   // первая строка встаёт на линию фона
+  const top = Math.ceil(g.t / snap) * snap;
+  const bottom = g.b;
+  const mlx = bg === 'ruled' && g.l >= 24 ? g.l - 16 : null;    // красная линия поля едет за левым полем
   const useJitter = ui.jitter.checked;
   const uneven = +ui.uneven.value;
   const marks = +ui.marks.value;
@@ -717,8 +758,8 @@ async function render() {
   };
   const spaceW = S * 0.32 + sp;
 
-  const baseLeft = noMargin ? 4 : (bg === 'ruled' ? 96 : 57);
-  const baseRight = PW - (noMargin ? 4 : RIGHT_M);
+  const baseLeft = g.l;
+  const baseRight = PW - g.r;
   const lines = [];
   const missing = new Set();
   const lrnd = mulberry32(11);
@@ -793,7 +834,7 @@ async function render() {
     lines.push(cur);
   });
 
-  const maxLines = Math.floor((PH - top - bottom) / lineH);
+  const maxLines = Math.max(1, Math.floor((PH - top - bottom) / lineH));
   const pages = [];
   for (let i = 0; i < lines.length; i += maxLines) pages.push(lines.slice(i, i + maxLines));
   if (!pages.length) pages.push([]);
@@ -805,7 +846,9 @@ async function render() {
     const wrap = document.createElement('div');
     wrap.className = 'page-wrap';
     const page = document.createElement('div');
-    page.className = 'page bg-' + bg + (noMargin ? ' nm' : '');
+    page.className = 'page bg-' + bg + (bg === 'ruled' && mlx == null ? ' nm' : '');
+    if (mlx != null) page.style.setProperty('--ml', mlx + 'px');
+    page.dataset.ml = mlx == null ? '' : mlx;
     page.dataset.i = pi;
     const cv = document.createElement('canvas');
     cv.width = PW * 2; cv.height = PH * 2;
@@ -969,8 +1012,14 @@ function syncOptions() {
   ui.dense.disabled = !grid;
   $('#denseLbl').classList.toggle('off', !grid);
 }
-ui.bg.addEventListener('change', () => { syncOptions(); saveSettings(); render(); });
-['hyphen', 'dense', 'nomargin'].forEach(k => ui[k].addEventListener('change', () => { saveSettings(); render(); }));
+ui.bg.addEventListener('change', () => { syncOptions(); if (!mTouched) applyDefaultMargins(); saveSettings(); render(); });
+['hyphen', 'dense'].forEach(k => ui[k].addEventListener('change', () => { saveSettings(); render(); }));
+MK.forEach(k => ui[k].addEventListener('input', () => { mTouched = true; updateMarginLabels(); saveSettings(); scheduleRender(); }));
+$('#mNone').addEventListener('click', () => {
+  ui.mt.value = 0; ui.mb.value = 1; ui.ml.value = 1; ui.mr.value = 1;
+  mTouched = true; updateMarginLabels(); saveSettings(); render();
+});
+$('#mDef').addEventListener('click', () => { mTouched = false; applyDefaultMargins(); saveSettings(); render(); });
 syncOptions();
 ui.size.addEventListener('input', () => { $('#sizeVal').textContent = ui.size.value; saveSettings(); scheduleRender(); });
 ui.spacing.addEventListener('input', () => { $('#spVal').textContent = ui.spacing.value; saveSettings(); scheduleRender(); });
@@ -1031,7 +1080,7 @@ $('#pdfBtn').addEventListener('click', async () => {
           b.style.cssText = 'position:absolute;left:0;top:0;width:' + PW + 'px;height:' + PH + 'px';
           const bctx = b.getContext('2d');
           bctx.scale(2, 2);
-          drawBackground(bctx, bg, ui.nomargin.checked);
+          drawBackground(bctx, bg, p.dataset.ml ? +p.dataset.ml : null);
           p.insertBefore(b, p.firstChild);
         }
       });
