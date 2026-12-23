@@ -82,6 +82,8 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
 .controls input[type=range]{accent-color:var(--crimson);width:100%}
 .controls .chk{flex-direction:row;align-items:center;gap:8px;align-self:end;padding-bottom:6px}
 .controls .chk input{accent-color:var(--crimson);width:18px;height:18px}
+.controls .chk.off{opacity:.45}
+.page.nm.bg-ruled{background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 37px,#c9bcd6 37px,#c9bcd6 38px)}
 .colorrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .controls input[type=color]{width:56px;height:40px;padding:2px;border:2px solid var(--line);border-radius:10px;background:#fff;cursor:pointer}
 .presets{display:flex;gap:7px;flex-wrap:wrap}
@@ -200,6 +202,9 @@ textarea:focus,select:focus{outline:none;border-color:var(--violet)}
         </span>
       </label>
       <label class="chk"><input type="checkbox" id="jitter" checked> Живой почерк (лёгкие отклонения)</label>
+      <label class="chk"><input type="checkbox" id="hyphen" checked> Переносы слов</label>
+      <label class="chk" id="denseLbl" title="Доступно для фона «Клетка». Буквы и шаг строки уменьшаются вдвое — одна строка на клетку."><input type="checkbox" id="dense"> В каждой клетке, без пропуска строки</label>
+      <label class="chk"><input type="checkbox" id="nomargin"> Без полей (текст до краёв листа)</label>
     </div>
     <p class="info" id="renderInfo"></p>
     <div id="pages"></div>
@@ -526,7 +531,8 @@ $('#delBtn').addEventListener('click', () => {
 /* ---------- Настройки и текст ---------- */
 const ui = {
   bg: $('#bg'), size: $('#size'), spacing: $('#spacing'), jitter: $('#jitter'),
-  uneven: $('#uneven'), marks: $('#marks'), color: $('#color'), text: $('#text')
+  uneven: $('#uneven'), marks: $('#marks'), color: $('#color'),
+  hyphen: $('#hyphen'), dense: $('#dense'), nomargin: $('#nomargin'), text: $('#text')
 };
 (function restoreSettings() {
   const s = loadJSON(LS_SETTINGS, {});
@@ -537,6 +543,9 @@ const ui = {
   if (typeof s.uneven === 'number') ui.uneven.value = s.uneven;
   if (typeof s.marks === 'number') ui.marks.value = s.marks;
   if (typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color)) ui.color.value = s.color;
+  if (typeof s.hyphen === 'boolean') ui.hyphen.checked = s.hyphen;
+  if (typeof s.dense === 'boolean') ui.dense.checked = s.dense;
+  if (typeof s.nomargin === 'boolean') ui.nomargin.checked = s.nomargin;
   try { ui.text.value = localStorage.getItem(LS_TEXT) || ''; } catch (e) {}
   $('#sizeVal').textContent = ui.size.value;
   $('#spVal').textContent = ui.spacing.value;
@@ -547,7 +556,8 @@ function saveSettings() {
   try {
     localStorage.setItem(LS_SETTINGS, JSON.stringify({
       bg: ui.bg.value, size: +ui.size.value, spacing: +ui.spacing.value, jitter: ui.jitter.checked,
-      uneven: +ui.uneven.value, marks: +ui.marks.value, color: ui.color.value
+      uneven: +ui.uneven.value, marks: +ui.marks.value, color: ui.color.value,
+      hyphen: ui.hyphen.checked, dense: ui.dense.checked, nomargin: ui.nomargin.checked
     }));
   } catch (e) {}
 }
@@ -599,7 +609,7 @@ $('#file').addEventListener('change', e => {
 });
 
 /* ---------- Фон страницы (для экспорта на canvas) ---------- */
-function drawBackground(ctx, type) {
+function drawBackground(ctx, type, noMargin) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, PW, PH);
   if (type === 'grid') {
@@ -609,9 +619,60 @@ function drawBackground(ctx, type) {
   } else if (type === 'ruled') {
     ctx.fillStyle = '#c9bcd6';
     for (let y = 37; y < PH; y += LINE) ctx.fillRect(0, y, PW, 1);
-    ctx.fillStyle = 'rgba(226,9,66,.55)';
-    ctx.fillRect(79, 0, 2, PH);
+    if (!noMargin) {
+      ctx.fillStyle = 'rgba(226,9,66,.55)';
+      ctx.fillRect(79, 0, 2, PH);
+    }
   }
+}
+
+/* ---------- Переносы слов ---------- */
+const RU_V = 'аеёиоуыэюя', LAT_V = 'aeiouy';
+const LAT_DIGRAPHS = ['ch', 'sh', 'th', 'ph', 'gh', 'ck', 'ng', 'wh', 'qu'];
+const isLetter = c => /[A-Za-zА-Яа-яЁё]/.test(c);
+
+/* Позиции переноса внутри одного слова из букв (по слогам).
+   Не оставляем на строке одну букву и не переносим одну букву; ь, ъ, й не отрываем от предыдущей буквы. */
+function syllableBreaks(w) {
+  const n = w.length;
+  if (n < 4) return [];
+  const latin = /[a-z]/.test(w[0]);
+  const vow = [...w].map((c, i) =>
+    RU_V.includes(c) || (LAT_V.includes(c) && !(latin && c === 'e' && i === n - 1)));
+  const vi = [];
+  vow.forEach((v, i) => { if (v) vi.push(i); });
+  const out = [];
+  for (let a = 0; a < vi.length - 1; a++) {
+    const i = vi[a], j = vi[a + 1];
+    const between = j - i - 1;
+    let k;
+    if (between === 0) k = j;                                   // стро-ить
+    else if (between === 1) k = w[i + 1] === 'й' ? i + 2 : i + 1; // ма-ма, май-ор
+    else {
+      k = i + 2;                                                // кон-спект, мас-са
+      if (latin && LAT_DIGRAPHS.includes(w[i + 1] + w[i + 2])) k = i + 1;   // ma-chine
+      while (k < j && (w[k] === 'ь' || w[k] === 'ъ')) k++;      // паль-то, объ-ект
+    }
+    if (k >= 2 && n - k >= 2 && !'ьъй'.includes(w[k]) && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+/* Точки переноса во всём слове (вместе со знаками препинания): {k — сколько символов остаётся на строке,
+   add — нужно ли дорисовать дефис}. Уже стоящий дефис («кто-то») тоже годится как место переноса. */
+function breakPoints(chars) {
+  const res = [];
+  const n = chars.length;
+  let i = 0;
+  while (i < n) {
+    if (!isLetter(chars[i])) { i++; continue; }
+    let j = i;
+    while (j < n && isLetter(chars[j])) j++;
+    syllableBreaks(chars.slice(i, j).join('').toLowerCase()).forEach(k => res.push({ k: i + k, add: true }));
+    if (j < n - 1 && chars[j] === '-' && isLetter(chars[j + 1])) res.push({ k: j + 1, add: false });
+    i = j;
+  }
+  return res;
 }
 
 /* ---------- Рендер ---------- */
@@ -627,15 +688,23 @@ function normalize(t) {
 async function render() {
   const token = ++renderToken;
   const text = normalize(ui.text.value);
-  const S = +ui.size.value;
-  const sp = +ui.spacing.value;
   const bg = ui.bg.value;
+  const dense = ui.dense.checked && bg === 'grid';   // одна строка текста = одна клетка
+  const noMargin = ui.nomargin.checked;
+  const hyphenOn = ui.hyphen.checked;
+  const f = dense ? 0.5 : 1;                          // в плотном режиме буквы и шаг строки вдвое меньше
+  const S = +ui.size.value * f;
+  const sp = +ui.spacing.value * f;
+  const lineH = LINE * f;
+  const top = noMargin ? 0 : TOP;
+  const bottom = noMargin ? 4 : BOTTOM;
   const useJitter = ui.jitter.checked;
   const uneven = +ui.uneven.value;
   const marks = +ui.marks.value;
   const color = ui.color.value;
 
   const uniq = new Set([...text].filter(c => c !== ' ' && c !== '\n'));
+  if (hyphenOn) uniq.add('-');
   const imgs = new Map();
   await Promise.all([...uniq].map(async c => imgs.set(c, await getImg(c))));
   if (token !== renderToken) return;
@@ -648,34 +717,46 @@ async function render() {
   };
   const spaceW = S * 0.32 + sp;
 
-  const baseLeft = bg === 'ruled' ? 96 : 57;
-  const baseRight = PW - RIGHT_M;
+  const baseLeft = noMargin ? 4 : (bg === 'ruled' ? 96 : 57);
+  const baseRight = PW - (noMargin ? 4 : RIGHT_M);
   const lines = [];
   const missing = new Set();
   const lrnd = mulberry32(11);
   // параметры «неровного» края и наклона строки
   const newLine = () => {
     const r1 = lrnd(), r2 = lrnd(), r3 = lrnd(), r4 = lrnd();
-    const left = baseLeft + (r1 - .5) * 2 * uneven * 1.4;
+    const left = Math.max(1, baseLeft + (r1 - .5) * 2 * uneven * 1.4);
     const right = baseRight - r2 * uneven * 6;
     return {
       items: [], words: [], x: left, left, right,
       slope: (r3 - .5) * 2 * uneven * 0.0012,
       phase: r4 * Math.PI * 2,
-      amp: uneven * 0.25
+      amp: uneven * 0.25 * f
     };
+  };
+
+  const mkGlyph = c => ({ c, gw: glyphW(c), img: imgs.get(c) || null });
+  const hyW = hyphenOn ? glyphW('-') + sp : 0;
+
+  // самая правая допустимая точка переноса, которая помещается в avail
+  const findBreak = (g, avail) => {
+    const cands = breakPoints(g.map(x => x.c));
+    if (!cands.length) return null;
+    const pre = [0];
+    g.forEach(x => pre.push(pre[pre.length - 1] + x.gw + sp));
+    let best = null;
+    cands.forEach(c => {
+      if (pre[c.k] + (c.add ? hyW : 0) <= avail && (!best || c.k > best.k)) best = c;
+    });
+    return best;
   };
 
   text.split('\n').forEach(para => {
     let cur = newLine();
     const flush = () => { lines.push(cur); cur = newLine(); };
-    para.split(' ').forEach(word => {
-      if (word === '') { cur.x += spaceW; return; }
-      const glyphs = [...word].map(c => ({ c, gw: glyphW(c), img: imgs.get(c) || null }));
-      const wordW = glyphs.reduce((a, g) => a + g.gw + sp, 0);
-      if (cur.items.length && cur.x + wordW > cur.right) flush();
+    const placeGlyphs = list => {
       let wStart = cur.items.length;
-      glyphs.forEach(g => {
+      list.forEach(g => {
         if (cur.items.length && cur.x + g.gw > cur.right) {
           if (cur.items.length > wStart) cur.words.push({ a: wStart, b: cur.items.length - 1 });
           flush();
@@ -686,12 +767,33 @@ async function render() {
         cur.x += g.gw + sp;
       });
       if (cur.items.length > wStart) cur.words.push({ a: wStart, b: cur.items.length - 1 });
+    };
+    const widthOf = list => list.reduce((a, g) => a + g.gw + sp, 0);
+    const putWord = list => {
+      let g = list;
+      for (;;) {
+        if (cur.x + widthOf(g) <= cur.right) { placeGlyphs(g); return; }
+        const br = hyphenOn ? findBreak(g, cur.right - cur.x) : null;
+        if (br) {                                   // часть слова + дефис на этой строке, остаток — на следующей
+          placeGlyphs(g.slice(0, br.k).concat(br.add ? [mkGlyph('-')] : []));
+          flush();
+          g = g.slice(br.k);
+          continue;
+        }
+        if (cur.items.length) { flush(); continue; }  // целиком на новую строку
+        placeGlyphs(g);                               // слово длиннее строки — режем по буквам
+        return;
+      }
+    };
+    para.split(' ').forEach(word => {
+      if (word === '') { cur.x += spaceW; return; }
+      putWord([...word].map(mkGlyph));
       cur.x += spaceW;
     });
     lines.push(cur);
   });
 
-  const maxLines = Math.floor((PH - TOP - BOTTOM) / LINE);
+  const maxLines = Math.floor((PH - top - bottom) / lineH);
   const pages = [];
   for (let i = 0; i < lines.length; i += maxLines) pages.push(lines.slice(i, i + maxLines));
   if (!pages.length) pages.push([]);
@@ -703,7 +805,7 @@ async function render() {
     const wrap = document.createElement('div');
     wrap.className = 'page-wrap';
     const page = document.createElement('div');
-    page.className = 'page bg-' + bg;
+    page.className = 'page bg-' + bg + (noMargin ? ' nm' : '');
     page.dataset.i = pi;
     const cv = document.createElement('canvas');
     cv.width = PW * 2; cv.height = PH * 2;
@@ -715,9 +817,9 @@ async function render() {
     ctx.font = (S * 0.6) + 'px Arial, sans-serif';
 
     pageLines.forEach((line, li) => {
-      const by = TOP + (li + 1) * LINE - 1;
+      const by = top + (li + 1) * lineH - 1;
       line.items.forEach(it => {
-        const dy = (rnd() - .5) * 2.4, rot = (rnd() - .5) * 0.05, sc = 1 + (rnd() - .5) * 0.06;
+        const dy = (rnd() - .5) * 2.4 * f, rot = (rnd() - .5) * 0.05, sc = 1 + (rnd() - .5) * 0.06;
         const cx = it.x + it.gw / 2;
         // наклон и лёгкая волна строки («неровность письма»)
         const ly = line.slope * (cx - line.left) + line.amp * Math.sin(cx / 55 + line.phase);
@@ -736,7 +838,7 @@ async function render() {
       });
     });
 
-    if (marks > 0) drawMarks(ctx, pageLines, S, marks, mulberry32(99 + pi), color);
+    if (marks > 0) drawMarks(ctx, pageLines, S, marks, mulberry32(99 + pi), color, top, lineH);
 
     page.append(cv);
     wrap.append(page);
@@ -774,7 +876,7 @@ function hexRgb(h) {
   return (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255);
 }
 
-function drawMarks(ctx, lines, S, amount, rng, color) {
+function drawMarks(ctx, lines, S, amount, rng, color, top, lineH) {
   const k = S / 62;
   const rgb = hexRgb(color);
   ctx.save();
@@ -783,7 +885,7 @@ function drawMarks(ctx, lines, S, amount, rng, color) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   lines.forEach((line, li) => {
-    const by = TOP + (li + 1) * LINE - 1;
+    const by = top + (li + 1) * lineH - 1;
     const yAt = x => by + line.slope * (x - line.left) + line.amp * Math.sin(x / 55 + line.phase);
 
     // зачёркнутые / замаранные слова
@@ -830,7 +932,7 @@ function drawMarks(ctx, lines, S, amount, rng, color) {
       const li = Math.floor(rng() * lines.length);
       const ln = lines[li];
       const x = ln.left + rng() * Math.max(10, ln.right - ln.left);
-      const y = TOP + (li + 1) * LINE - 1 - S * 0.2;
+      const y = top + (li + 1) * lineH - 1 - S * 0.2;
       const rx = S * (0.5 + rng() * 0.6), ry = rx * 0.4;
       ctx.save();
       ctx.translate(x, y);
@@ -862,7 +964,14 @@ window.addEventListener('resize', debounce(fitPages, 100));
 
 function onTextChange() { saveText(); scheduleRender(); }
 ui.text.addEventListener('input', onTextChange);
-ui.bg.addEventListener('change', () => { saveSettings(); render(); });
+function syncOptions() {
+  const grid = ui.bg.value === 'grid';
+  ui.dense.disabled = !grid;
+  $('#denseLbl').classList.toggle('off', !grid);
+}
+ui.bg.addEventListener('change', () => { syncOptions(); saveSettings(); render(); });
+['hyphen', 'dense', 'nomargin'].forEach(k => ui[k].addEventListener('change', () => { saveSettings(); render(); }));
+syncOptions();
 ui.size.addEventListener('input', () => { $('#sizeVal').textContent = ui.size.value; saveSettings(); scheduleRender(); });
 ui.spacing.addEventListener('input', () => { $('#spVal').textContent = ui.spacing.value; saveSettings(); scheduleRender(); });
 ui.jitter.addEventListener('change', () => { saveSettings(); render(); });
@@ -922,7 +1031,7 @@ $('#pdfBtn').addEventListener('click', async () => {
           b.style.cssText = 'position:absolute;left:0;top:0;width:' + PW + 'px;height:' + PH + 'px';
           const bctx = b.getContext('2d');
           bctx.scale(2, 2);
-          drawBackground(bctx, bg);
+          drawBackground(bctx, bg, ui.nomargin.checked);
           p.insertBefore(b, p.firstChild);
         }
       });
